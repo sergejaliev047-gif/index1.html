@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <title>Simple TOTP Viewer</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body { font-family: Inter, system-ui, Arial; display:flex; align-items:center; justify-content:center; height:100vh; margin:0; background:#0f172a; color:#e6eef8; }
+    .card { background: linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01)); padding:28px; border-radius:12px; box-shadow:0 8px 30px rgba(2,6,23,0.7); text-align:center; width:320px; }
+    h1 { margin:0 0 8px 0; font-size:18px; color:#dbeafe; }
+    .code { font-size:44px; letter-spacing:6px; margin:18px 0; font-weight:700; }
+    .small { font-size:13px; color:#bfc9d9; }
+    .count { margin-top:10px; font-weight:600; }
+    .meta { margin-top:12px; font-size:12px; color:#9fb1d6; }
+    .danger { margin-top:12px; font-size:12px; color:#ffb4b4; }
+    button { margin-top:12px; padding:8px 12px; border-radius:8px; border:0; cursor:pointer; background:#2563eb; color:white; font-weight:600; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>FunPay - wander047</h1>
+    <div class="small">Код подтверждения для GPT Chat</div>
+    <div id="secret" class="meta"></div>
+    <div id="code" class="code">— — —</div>
+    <div id="count" class="count">обновление через: <span id="ttl">--</span>s</div>
+    <button id="copyBtn">Копировать код</button>
+  </div>
+
+<script>
+/*
+  Простая реализация TOTP в браузере (SHA-1 HMAC через Web Crypto).
+  Замените SECRET_BASE32 на ваш BASE32 секрет.
+*/
+const SECRET_BASE32 = 'URNHW4YSB53WGCR5H6SFZZZEJE7VVYWY'; // <- Замените здесь
+document.getElementById('secret').textContent = '*****' + SECRET_BASE32.slice(-6);
+
+// Base32 decode (A-Z2-7, без padding)
+function base32ToBytes(base32) {
+  base32 = base32.replace(/=+$/, '').toUpperCase().replace(/[^A-Z2-7]/g,'');
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = 0, value = 0;
+  const bytes = [];
+  for (let i=0;i<base32.length;i++){
+    value = (value << 5) | alphabet.indexOf(base32[i]);
+    bits += 5;
+    if (bits >= 8){
+      bytes.push((value >>> (bits - 8)) & 0xFF);
+      bits -= 8;
+    }
+  }
+  return new Uint8Array(bytes);
+}
+
+// int64 BE (counter)
+function counterBuffer(counter) {
+  const buf = new ArrayBuffer(8);
+  const view = new DataView(buf);
+  // counter is JS number (<= 2^53), we place it in low 64 bits
+  const high = Math.floor(counter / 0x100000000);
+  const low = counter & 0xFFFFFFFF;
+  view.setUint32(0, high);
+  view.setUint32(4, low);
+  return new Uint8Array(buf);
+}
+
+// compute TOTP (30s, 6 digits) using Web Crypto
+async function computeTOTP(secretBase32, forTime = Date.now(), digits = 6, period = 30) {
+  const keyBytes = base32ToBytes(secretBase32);
+  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  const counter = Math.floor(Math.floor(forTime / 1000) / period);
+  const counterBuf = counterBuffer(counter);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, counterBuf));
+
+  const offset = sig[sig.length - 1] & 0x0f;
+  const bin =
+     ((sig[offset] & 0x7f) << 24) |
+     ((sig[offset+1] & 0xff) << 16) |
+     ((sig[offset+2] & 0xff) << 8) |
+     (sig[offset+3] & 0xff);
+  const otp = bin % (10 ** digits);
+  return otp.toString().padStart(digits, '0');
+}
+
+const codeEl = document.getElementById('code');
+const ttlEl = document.getElementById('ttl');
+const copyBtn = document.getElementById('copyBtn');
+
+async function tick() {
+  const now = Date.now();
+  const period = 30;
+  const secs = Math.floor(now/1000);
+  const elapsed = secs % period;
+  const remain = period - elapsed;
+  ttlEl.textContent = remain;
+
+try {
+    const code = await computeTOTP(SECRET_BASE32, now, 6, period);
+    codeEl.textContent = code;
+  } catch (e) {
+    codeEl.textContent = 'ERR';
+    console.error(e);
+  }
+}
+
+copyBtn.addEventListener('click', () => {
+  const txt = codeEl.textContent.trim();
+  if (txt && txt !== '— — —' && txt !== 'ERR') {
+    navigator.clipboard?.writeText(txt).then(()=> {
+      copyBtn.textContent = 'Скопировано';
+      setTimeout(()=> copyBtn.textContent = 'Копировать код',1200);
+    }).catch(()=> alert('Не удалось скопировать'));
+  }
+});
+
+// Запускаем: обновляем каждую секунду
+tick();
+setInterval(tick, 1000);
+</script>
+</body>
+</html>
